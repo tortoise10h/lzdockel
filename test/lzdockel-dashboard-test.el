@@ -672,10 +672,10 @@ Returns a plist (:header HEADER-LINE :rows ROW-LINES)."
         (should-not pulled)))))
 
 (ert-deftest lzdockel-dashboard-pull-image-from-registry-keybinding-and-flow ()
-  ;; Keymap preserves P and binds R to the registry pull command.
+  ;; Keymap preserves P and binds F to the registry pull command.
   (should (eq (lookup-key lzdockel-dashboard-mode-map (kbd "P"))
               #'lzdockel-dashboard-view-pull-log))
-  (should (eq (lookup-key lzdockel-dashboard-mode-map (kbd "R"))
+  (should (eq (lookup-key lzdockel-dashboard-mode-map (kbd "F"))
               #'lzdockel-dashboard-pull-image-from-registry))
   (let ((help (lzdockel-dashboard--help-content)))
     (should (string-match-p "Prompt for a registry URL and image name" help)))

@@ -106,7 +106,7 @@ Move up and down using standard Emacs navigation bindings (such as `C-n` / `C-p`
 | `S-<tab>` / `<backtab>` | Move to previous section | All sections |
 | `g` | Refresh all sections | All sections |
 | `p` | Pull image (uses `lzdockel-image-default-registry`, or Docker Hub when unset) | All sections |
-| `R` | Prompt for a registry URL and image name, then pull | All sections |
+| `F` | Prompt for a registry URL and image name, then pull | All sections |
 | `P` | View live image pull log (`*lzdockel-pull-log*`) | All sections |
 | `RET` / `<return>` | View container logs | Containers |
 | `a` | Attach to container in `eshell` (with confirmation) | Containers |
