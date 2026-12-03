@@ -6,6 +6,14 @@
 (require 'lzdockel-inspect)
 (require 'lzdockel-logs)
 
+(defcustom lzdockel-image-default-registry nil
+  "Default Docker registry host/prefix used when pulling images.
+When nil or empty, images are pulled from Docker Hub (no registry prefix).
+Examples: \"ghcr.io\", \"quay.io\", \"registry.example.com:5000\"."
+  :type '(choice (const :tag "Docker Hub (default)" nil)
+                 (string :tag "Registry URL/host"))
+  :group 'lzdockel)
+
 (defconst lzdockel-image-pull-log-buffer "*lzdockel-pull-log*"
   "Name of the buffer displaying live `docker pull' output.")
 
@@ -76,6 +84,38 @@ CALLBACK is called with (SUCCESS-P EXIT-CODE OUTPUT) when finished."
                       (output (string-trim
                                (apply #'concat (nreverse chunks)))))
                  (funcall callback success-p exit-code output))))))))
+
+(defun lzdockel-image-normalize-registry (registry)
+  "Normalize REGISTRY string for `docker pull'.
+Trims whitespace, strips any leading `http://' or `https://' scheme and
+trailing slashes, and returns nil if the result is empty."
+  (let* ((trimmed (string-trim (or registry "")))
+         (no-scheme (replace-regexp-in-string "\\`https?://" "" trimmed t t))
+         (cleaned (replace-regexp-in-string "/+\\'" "" no-scheme)))
+    (unless (string-empty-p cleaned)
+      cleaned)))
+
+(defun lzdockel-image--has-registry-p (image)
+  "Return non-nil if IMAGE already specifies a registry host."
+  (when (string-match "\\`\\([^/]+\\)/" image)
+    (let ((first-segment (match-string 1 image)))
+      (or (string-match-p "[.:]" first-segment)
+          (string= first-segment "localhost")))))
+
+(defun lzdockel-image-qualify-name (image &optional registry)
+  "Qualify Docker IMAGE with REGISTRY when appropriate.
+Normalizes REGISTRY via `lzdockel-image-normalize-registry'.  If REGISTRY
+is nil or empty, or if IMAGE already specifies a registry host (contains
+a dot or colon in its first path segment, or `localhost'), IMAGE is
+returned trimmed and unchanged.  Otherwise returns \"REGISTRY/IMAGE\"."
+  (let ((trimmed-image (string-trim (or image "")))
+        (norm-reg (lzdockel-image-normalize-registry registry)))
+    (cond
+     ((string-empty-p trimmed-image) "")
+     ((or (null norm-reg)
+          (lzdockel-image--has-registry-p trimmed-image))
+      trimmed-image)
+     (t (format "%s/%s" norm-reg trimmed-image)))))
 
 (defun lzdockel-image-pull (image &optional callback)
   "Pull Docker IMAGE asynchronously via `docker pull'.

@@ -118,6 +118,7 @@ Each entry has the form (KEY :min MIN :max MAX :weight WEIGHT).")
     (define-key map (kbd "g") #'lzdockel-dashboard-refresh)
     (define-key map (kbd "p") #'lzdockel-dashboard-pull-image)
     (define-key map (kbd "P") #'lzdockel-dashboard-view-pull-log)
+    (define-key map (kbd "R") #'lzdockel-dashboard-pull-image-from-registry)
     (define-key map (kbd "q") #'quit-window)
     (define-key map (kbd "RET") #'lzdockel-dashboard-open-item)
     (define-key map (kbd "<return>") #'lzdockel-dashboard-open-item)
@@ -836,20 +837,50 @@ section tables."
   (interactive)
   (lzdockel-dashboard-fetch-all))
 
+(defun lzdockel-dashboard--read-string (prompt &optional initial)
+  "Read a trimmed string from the minibuffer with PROMPT and INITIAL."
+  (string-trim (read-string prompt initial)))
+
+(defun lzdockel-dashboard--pull-and-refresh (image &optional registry)
+  "Pull IMAGE (optionally qualified with REGISTRY) and refresh the dashboard."
+  (lzdockel-image-pull
+   (lzdockel-image-qualify-name image registry)
+   (lambda ()
+     (when (buffer-live-p (get-buffer "*lzdockel-dashboard*"))
+       (with-current-buffer "*lzdockel-dashboard*"
+         (lzdockel-dashboard-refresh))))))
+
 (defun lzdockel-dashboard-pull-image ()
   "Prompt for a Docker image name and pull it asynchronously."
   (interactive)
   (unless lzdockel-dashboard--error-state
-    (let ((image (string-trim
-                  (read-string "Pull image (Docker Hub, e.g. nginx:latest): "))))
+    (let* ((default-reg (lzdockel-image-normalize-registry
+                         lzdockel-image-default-registry))
+           (prompt (if default-reg
+                       (format "Pull image (%s, e.g. nginx:latest): " default-reg)
+                     "Pull image (Docker Hub, e.g. nginx:latest): "))
+           (image (lzdockel-dashboard--read-string prompt)))
       (if (string-empty-p image)
           (message "Image pull aborted: no image specified.")
-        (lzdockel-image-pull
-         image
-         (lambda ()
-           (when (buffer-live-p (get-buffer "*lzdockel-dashboard*"))
-             (with-current-buffer "*lzdockel-dashboard*"
-               (lzdockel-dashboard-refresh)))))))))
+        (lzdockel-dashboard--pull-and-refresh image default-reg)))))
+
+(defun lzdockel-dashboard-pull-image-from-registry ()
+  "Prompt for a registry URL and image name, then pull asynchronously."
+  (interactive)
+  (unless lzdockel-dashboard--error-state
+    (let* ((default-reg (lzdockel-image-normalize-registry
+                         lzdockel-image-default-registry))
+           (raw-reg (lzdockel-dashboard--read-string
+                     "Registry URL (e.g. ghcr.io): " default-reg))
+           (registry (lzdockel-image-normalize-registry raw-reg)))
+      (if (not registry)
+          (message "Image pull aborted: no registry specified.")
+        (let ((image (lzdockel-dashboard--read-string
+                      (format "Pull image from %s (e.g. owner/app:latest): "
+                              registry))))
+          (if (string-empty-p image)
+              (message "Image pull aborted: no image specified.")
+            (lzdockel-dashboard--pull-and-refresh image registry)))))))
 
 (defun lzdockel-dashboard-view-pull-log ()
   "Open the live Docker image pull log buffer."
