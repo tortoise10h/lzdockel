@@ -841,6 +841,36 @@ section tables."
   "Read a trimmed string from the minibuffer with PROMPT and INITIAL."
   (string-trim (read-string prompt initial)))
 
+(defun lzdockel-dashboard--completing-read (prompt collection &optional def)
+  "Read a trimmed string via `completing-read' with PROMPT, COLLECTION, and DEF.
+Allows free-form input (`require-match' is nil)."
+  (string-trim (completing-read prompt collection nil nil nil nil def)))
+
+(defun lzdockel-dashboard--registry-candidates ()
+  "Return completion candidate strings from `lzdockel-image-registries'."
+  (mapcar (lambda (entry)
+            (if (consp entry) (car entry) entry))
+          lzdockel-image-registries))
+
+(defun lzdockel-dashboard--registry-default-candidate (default-url)
+  "Return completion default for DEFAULT-URL from `lzdockel-image-registries'.
+If DEFAULT-URL matches a URL in `lzdockel-image-registries', return its alias;
+otherwise return DEFAULT-URL."
+  (when default-url
+    (or (catch 'found
+          (dolist (entry lzdockel-image-registries)
+            (when (and (consp entry)
+                       (equal (lzdockel-image-normalize-registry (cdr entry))
+                              default-url))
+              (throw 'found (car entry)))))
+        default-url)))
+
+(defun lzdockel-dashboard--resolve-registry (selection)
+  "Resolve SELECTION (an alias or custom URL) to a normalized registry URL."
+  (let* ((match (assoc selection lzdockel-image-registries))
+         (raw (if match (cdr match) selection)))
+    (lzdockel-image-normalize-registry raw)))
+
 (defun lzdockel-dashboard--pull-and-refresh (image &optional registry)
   "Pull IMAGE (optionally qualified with REGISTRY) and refresh the dashboard."
   (lzdockel-image-pull
@@ -865,14 +895,19 @@ section tables."
         (lzdockel-dashboard--pull-and-refresh image default-reg)))))
 
 (defun lzdockel-dashboard-pull-image-from-registry ()
-  "Prompt for a registry URL and image name, then pull asynchronously."
+  "Prompt for a registry URL and image name, then pull asynchronously.
+Offers `lzdockel-image-registries' via completion while allowing custom input."
   (interactive)
   (unless lzdockel-dashboard--error-state
     (let* ((default-reg (lzdockel-image-normalize-registry
                          lzdockel-image-default-registry))
-           (raw-reg (lzdockel-dashboard--read-string
-                     "Registry URL (e.g. ghcr.io): " default-reg))
-           (registry (lzdockel-image-normalize-registry raw-reg)))
+           (default-cand (lzdockel-dashboard--registry-default-candidate default-reg))
+           (prompt (if default-cand
+                       (format "Registry (default %s): " default-cand)
+                     "Registry: "))
+           (selection (lzdockel-dashboard--completing-read
+                       prompt (lzdockel-dashboard--registry-candidates) default-cand))
+           (registry (lzdockel-dashboard--resolve-registry selection)))
       (if (not registry)
           (message "Image pull aborted: no registry specified.")
         (let ((image (lzdockel-dashboard--read-string

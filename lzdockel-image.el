@@ -14,6 +14,20 @@ Examples: \"ghcr.io\", \"quay.io\", \"registry.example.com:5000\"."
                  (string :tag "Registry URL/host"))
   :group 'lzdockel)
 
+(defcustom lzdockel-image-registries
+  '(("Docker Hub" . "docker.io")
+    ("GitHub Container Registry (GHCR)" . "ghcr.io")
+    ("Quay.io" . "quay.io")
+    ("Amazon ECR Public" . "public.ecr.aws")
+    ("Microsoft Artifact Registry (MCR)" . "mcr.microsoft.com")
+    ("GitLab Container Registry" . "registry.gitlab.com")
+    ("Google Container Registry (GCR)" . "gcr.io")
+    ("Kubernetes Registry" . "registry.k8s.io"))
+  "Alist of preset Docker registries offered when prompting with `F'.
+Each entry has the form (ALIAS . URL).  Plain URL strings are also accepted."
+  :type '(alist :key-type string :value-type string)
+  :group 'lzdockel)
+
 (defconst lzdockel-image-pull-log-buffer "*lzdockel-pull-log*"
   "Name of the buffer displaying live `docker pull' output.")
 

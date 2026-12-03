@@ -94,6 +94,17 @@ By default, `p` pulls images from Docker Hub. You can configure a default regist
 (setq lzdockel-image-default-registry "ghcr.io")
 ```
 
+Pressing `F` prompts for a registry via `completing-read` using the human-readable aliases in `lzdockel-image-registries` (pre-configured with Docker Hub, GitHub Container Registry (GHCR), Quay.io, Amazon ECR Public, Microsoft Artifact Registry (MCR), GitLab Container Registry, Google Container Registry (GCR), and Kubernetes Registry), while still allowing you to type any custom registry URL. If `lzdockel-image-default-registry` is set and matches an entry, its alias is used as the default selection.
+
+```elisp
+;; Customize the preset registry (ALIAS . URL) alist offered by `F'
+(setq lzdockel-image-registries
+      '(("Docker Hub" . "docker.io")
+        ("GitHub Container Registry (GHCR)" . "ghcr.io")
+        ("Quay.io" . "quay.io")
+        ("Company Registry" . "registry.example.com:5000")))
+```
+
 ### Keybindings
 
 Move up and down using standard Emacs navigation bindings (such as `C-n` / `C-p` or arrow keys). Navigation and dashboard keybindings also work smoothly with modal editing packages such as Evil or Meow.
@@ -106,7 +117,7 @@ Move up and down using standard Emacs navigation bindings (such as `C-n` / `C-p`
 | `S-<tab>` / `<backtab>` | Move to previous section | All sections |
 | `g` | Refresh all sections | All sections |
 | `p` | Pull image (uses `lzdockel-image-default-registry`, or Docker Hub when unset) | All sections |
-| `F` | Prompt for a registry URL and image name, then pull | All sections |
+| `F` | Select or enter a registry URL and image name, then pull | All sections |
 | `P` | View live image pull log (`*lzdockel-pull-log*`) | All sections |
 | `RET` / `<return>` | View container logs | Containers |
 | `a` | Attach to container in `eshell` (with confirmation) | Containers |

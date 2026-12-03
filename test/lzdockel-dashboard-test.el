@@ -671,6 +671,42 @@ Returns a plist (:header HEADER-LINE :rows ROW-LINES)."
         (lzdockel-dashboard-pull-image)
         (should-not pulled)))))
 
+(ert-deftest lzdockel-image-registries-presets-and-completing-read ()
+  (should (equal lzdockel-image-registries
+                 '(("Docker Hub" . "docker.io")
+                   ("GitHub Container Registry (GHCR)" . "ghcr.io")
+                   ("Quay.io" . "quay.io")
+                   ("Amazon ECR Public" . "public.ecr.aws")
+                   ("Microsoft Artifact Registry (MCR)" . "mcr.microsoft.com")
+                   ("GitLab Container Registry" . "registry.gitlab.com")
+                   ("Google Container Registry (GCR)" . "gcr.io")
+                   ("Kubernetes Registry" . "registry.k8s.io"))))
+  ;; Helper calls `completing-read' with require-match nil and passes def.
+  (let* ((captured-args nil)
+         (candidates (lzdockel-dashboard--registry-candidates))
+         (completing-read-function
+          (lambda (prompt collection &optional predicate require-match
+                          initial-input hist def inherit-input-method)
+            (setq captured-args
+                  (list prompt collection predicate require-match
+                        initial-input hist def inherit-input-method))
+            "  GitHub Container Registry (GHCR)  ")))
+    (should (equal (lzdockel-dashboard--completing-read
+                    "Registry: " candidates "Quay.io")
+                   "GitHub Container Registry (GHCR)"))
+    (should (equal (nth 1 captured-args) candidates))
+    (should-not (nth 3 captured-args))
+    (should (equal (nth 6 captured-args) "Quay.io")))
+  ;; Plain string entries are also supported gracefully.
+  (let ((lzdockel-image-registries
+         '(("Docker Hub" . "docker.io")
+           "registry.local:5000")))
+    (should (equal (lzdockel-dashboard--registry-candidates)
+                   '("Docker Hub" "registry.local:5000")))
+    (should (equal (lzdockel-dashboard--resolve-registry "Docker Hub") "docker.io"))
+    (should (equal (lzdockel-dashboard--resolve-registry "registry.local:5000")
+                   "registry.local:5000"))))
+
 (ert-deftest lzdockel-dashboard-pull-image-from-registry-keybinding-and-flow ()
   ;; Keymap preserves P and binds F to the registry pull command.
   (should (eq (lookup-key lzdockel-dashboard-mode-map (kbd "P"))
@@ -681,49 +717,72 @@ Returns a plist (:header HEADER-LINE :rows ROW-LINES)."
     (should (string-match-p "Prompt for a registry URL and image name" help)))
   (with-temp-buffer
     (lzdockel-dashboard-mode)
-    ;; Two-step prompt passes normalized <registry>/<image> to lzdockel-image-pull
-    ;; and offers configured default registry as initial input.
+    ;; Selecting a preset alias from `lzdockel-image-registries' resolves to
+    ;; its URL, passes <registry>/<image> to `lzdockel-image-pull', and uses
+    ;; the matching alias for `lzdockel-image-default-registry' as default.
     (let ((lzdockel-image-default-registry "quay.io")
-          (prompts nil)
-          (initial-inputs nil)
+          (captured-collection nil)
+          (captured-def nil)
           (pulled-image nil))
-      (cl-letf (((symbol-function 'lzdockel-dashboard--read-string)
-                 (lambda (prompt &optional initial &rest _)
-                   (push prompt prompts)
-                   (push initial initial-inputs)
-                   (if (= (length prompts) 1)
-                       "https://ghcr.io/"
-                     "owner/app:latest")))
+      (cl-letf (((symbol-function 'lzdockel-dashboard--completing-read)
+                 (lambda (_prompt collection &optional def)
+                   (setq captured-collection collection
+                         captured-def def)
+                   "GitHub Container Registry (GHCR)"))
+                ((symbol-function 'lzdockel-dashboard--read-string)
+                 (lambda (&rest _) "owner/app:latest"))
                 ((symbol-function 'lzdockel-image-pull)
                  (lambda (image &optional _cb)
                    (setq pulled-image image))))
         (lzdockel-dashboard-pull-image-from-registry)
-        (should (= (length prompts) 2))
-        (should (equal (cadr initial-inputs) "quay.io"))
+        (should (equal captured-collection
+                       (mapcar #'car lzdockel-image-registries)))
+        (should (equal captured-def "Quay.io"))
         (should (equal pulled-image "ghcr.io/owner/app:latest"))))
+    ;; Entering a custom registry URL not in `lzdockel-image-registries' falls
+    ;; back to the raw input and normalizes scheme/trailing slashes.
+    (let ((lzdockel-image-default-registry "custom.example.com")
+          (captured-def 'unset)
+          (pulled-image nil))
+      (cl-letf (((symbol-function 'lzdockel-dashboard--completing-read)
+                 (lambda (_prompt _collection &optional def)
+                   (setq captured-def def)
+                   "https://registry.example.com/"))
+                ((symbol-function 'lzdockel-dashboard--read-string)
+                 (lambda (&rest _) "team/service:v2"))
+                ((symbol-function 'lzdockel-image-pull)
+                 (lambda (image &optional _cb)
+                   (setq pulled-image image))))
+        (lzdockel-dashboard-pull-image-from-registry)
+        (should (equal captured-def "custom.example.com"))
+        (should (equal pulled-image "registry.example.com/team/service:v2"))))
     ;; Empty registry aborts before prompting for image.
-    (let ((prompt-count 0)
+    (let ((image-prompted nil)
           (pulled nil))
-      (cl-letf (((symbol-function 'lzdockel-dashboard--read-string)
+      (cl-letf (((symbol-function 'lzdockel-dashboard--completing-read)
+                 (lambda (&rest _) "   "))
+                ((symbol-function 'lzdockel-dashboard--read-string)
                  (lambda (&rest _)
-                   (setq prompt-count (1+ prompt-count))
-                   "   "))
+                   (setq image-prompted t)
+                   "nginx:latest"))
                 ((symbol-function 'lzdockel-image-pull)
                  (lambda (&rest _) (setq pulled t))))
         (lzdockel-dashboard-pull-image-from-registry)
-        (should (= prompt-count 1))
+        (should-not image-prompted)
         (should-not pulled)))
     ;; Empty image aborts without calling lzdockel-image-pull.
-    (let ((prompt-count 0)
+    (let ((image-prompted nil)
           (pulled nil))
-      (cl-letf (((symbol-function 'lzdockel-dashboard--read-string)
+      (cl-letf (((symbol-function 'lzdockel-dashboard--completing-read)
+                 (lambda (&rest _) "GitHub Container Registry (GHCR)"))
+                ((symbol-function 'lzdockel-dashboard--read-string)
                  (lambda (&rest _)
-                   (setq prompt-count (1+ prompt-count))
-                   (if (= prompt-count 1) "ghcr.io" "")))
+                   (setq image-prompted t)
+                   ""))
                 ((symbol-function 'lzdockel-image-pull)
                  (lambda (&rest _) (setq pulled t))))
         (lzdockel-dashboard-pull-image-from-registry)
-        (should (= prompt-count 2))
+        (should image-prompted)
         (should-not pulled)))))
 
 (provide 'lzdockel-dashboard-test)
