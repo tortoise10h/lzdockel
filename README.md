@@ -21,7 +21,7 @@ Native Emacs interface for Docker management, inspired by [lazydocker](https://g
 
 - **Unified Dashboard**: Single `*lzdockel-dashboard*` buffer displaying **Containers**, **Images**, **Volumes**, and **Networks** in navigable sections
 - **Container Management**: List containers (running sorted first), restart, stop, delete (with confirmation), view logs, inspect, and attach via `eshell` (`docker exec -it <id> /bin/sh`)
-- **Image, Volume & Network Management**: List, pull (from Docker Hub), inspect, and delete (with confirmation) Docker images, volumes, and networks
+- **Image, Volume & Network Management**: List, pull (from Docker Hub, a configurable default registry, or a prompted custom registry), inspect, and delete (with confirmation) Docker images, volumes, and networks
 - **Container Logs Viewer**: Dedicated `lzdockel-logs-mode` buffer with ANSI color rendering and automatic live streaming (`-f`) for running containers
 - **Inspect Viewer**: Dedicated `lzdockel-inspect-mode` buffer displaying pretty-printed JSON from `docker <kind> inspect` for containers, images, volumes, and networks
 - **Async Operations**: Non-blocking Docker CLI execution
@@ -85,6 +85,26 @@ git clone https://github.com/tortoise10h/lzdockel.git /path/to/lzdockel
 | `M-x lzdockel` | Open the Docker management dashboard |
 | `M-x lzdockel-dashboard` | Open the unified dashboard buffer (`*lzdockel-dashboard*`) |
 
+### Configuration
+
+By default, `p` pulls images from Docker Hub. You can configure a default registry via `lzdockel-image-default-registry`:
+
+```elisp
+;; Pull from GitHub Container Registry by default (set to nil for Docker Hub)
+(setq lzdockel-image-default-registry "ghcr.io")
+```
+
+Pressing `F` prompts for a registry via `completing-read` using the human-readable aliases in `lzdockel-image-registries` (pre-configured with Docker Hub, GitHub Container Registry (GHCR), Quay.io, Amazon ECR Public, Microsoft Artifact Registry (MCR), GitLab Container Registry, Google Container Registry (GCR), and Kubernetes Registry), while still allowing you to type any custom registry URL. If `lzdockel-image-default-registry` is set and matches an entry, its alias is used as the default selection.
+
+```elisp
+;; Customize the preset registry (ALIAS . URL) alist offered by `F'
+(setq lzdockel-image-registries
+      '(("Docker Hub" . "docker.io")
+        ("GitHub Container Registry (GHCR)" . "ghcr.io")
+        ("Quay.io" . "quay.io")
+        ("Company Registry" . "registry.example.com:5000")))
+```
+
 ### Keybindings
 
 Move up and down using standard Emacs navigation bindings (such as `C-n` / `C-p` or arrow keys). Navigation and dashboard keybindings also work smoothly with modal editing packages such as Evil or Meow.
@@ -96,7 +116,8 @@ Move up and down using standard Emacs navigation bindings (such as `C-n` / `C-p`
 | `TAB` | Move to next section | All sections |
 | `S-<tab>` / `<backtab>` | Move to previous section | All sections |
 | `g` | Refresh all sections | All sections |
-| `p` | Pull image from Docker Hub | All sections |
+| `p` | Pull image (uses `lzdockel-image-default-registry`, or Docker Hub when unset) | All sections |
+| `F` | Select or enter a registry URL and image name, then pull | All sections |
 | `P` | View live image pull log (`*lzdockel-pull-log*`) | All sections |
 | `RET` / `<return>` | View container logs | Containers |
 | `a` | Attach to container in `eshell` (with confirmation) | Containers |
