@@ -29,7 +29,7 @@ Native Emacs interface for Docker management, inspired by [lazydocker](https://g
 - **Modal Editor Compatibility**: Override keymap via `emulation-mode-map-alists` so dashboard bindings take priority over modal editors such as Evil or Meow
 
 > [!NOTE]
-> The `lzdockel` dashboard does not auto-refresh or live-update; press `g` to refresh the state to the latest.
+> The `lzdockel` dashboard does not auto-refresh by default; press `g` to refresh manually or `G` to toggle periodic auto-refresh.
 
 ## Requirements
 
@@ -96,6 +96,7 @@ Move up and down using standard Emacs navigation bindings (such as `C-n` / `C-p`
 | `TAB` | Move to next section | All sections |
 | `S-<tab>` / `<backtab>` | Move to previous section | All sections |
 | `g` | Refresh all sections | All sections |
+| `G` | Toggle automatic periodic refresh | All sections |
 | `p` | Pull image from Docker Hub | All sections |
 | `P` | View live image pull log (`*lzdockel-pull-log*`) | All sections |
 | `RET` / `<return>` | View container logs | Containers |

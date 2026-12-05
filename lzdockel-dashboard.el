@@ -26,12 +26,23 @@
 (defvar lzdockel-dashboard-section-bounds nil
   "Alist storing buffer positions for each section: (SECTION-INDEX . (START . END)).")
 
+(defcustom lzdockel-dashboard-auto-refresh-interval 5
+  "Interval in seconds between automatic dashboard refreshes."
+  :type 'number
+  :group 'lzdockel)
+
 (defvar-local lzdockel-dashboard--error-state nil
   "Non-nil when displaying a Docker unavailable error screen.
 Holds a plist (:reason SYMBOL :detail STRING-OR-NIL).")
 
 (defvar-local lzdockel-dashboard--last-render-width nil
   "Display width in columns used during the most recent dashboard render.")
+
+(defvar-local lzdockel-dashboard--auto-refresh-timer nil
+  "Timer object for dashboard auto-refresh, or nil when inactive.")
+
+(defvar-local lzdockel-dashboard--refresh-in-progress nil
+  "Non-nil while an asynchronous dashboard refresh is in flight.")
 
 (defvar lzdockel-dashboard-default-width 100
   "Fallback display width in columns when the dashboard has no live window.")
@@ -116,6 +127,7 @@ Each entry has the form (KEY :min MIN :max MAX :weight WEIGHT).")
     (define-key map (kbd "<backtab>") #'lzdockel-dashboard-prev-section)
     (define-key map (kbd "S-<tab>") #'lzdockel-dashboard-prev-section)
     (define-key map (kbd "g") #'lzdockel-dashboard-refresh)
+    (define-key map (kbd "G") #'lzdockel-dashboard-toggle-auto-refresh)
     (define-key map (kbd "p") #'lzdockel-dashboard-pull-image)
     (define-key map (kbd "P") #'lzdockel-dashboard-view-pull-log)
     (define-key map (kbd "q") #'quit-window)
@@ -194,6 +206,13 @@ Built-in sections use dynamically computed widths from
   (setq-local lzdockel-dashboard--error-state nil)
   (setq-local lzdockel-dashboard--override-active t)
   (setq-local lzdockel-dashboard--last-render-width nil)
+  (setq-local lzdockel-dashboard--auto-refresh-timer nil)
+  (setq-local lzdockel-dashboard--refresh-in-progress nil)
+  (setq-local mode-line-process
+              '(:eval (when lzdockel-dashboard--auto-refresh-timer
+                        (format " [Auto:%ss]" lzdockel-dashboard-auto-refresh-interval))))
+  (add-hook 'kill-buffer-hook #'lzdockel-dashboard--stop-auto-refresh nil t)
+  (add-hook 'change-major-mode-hook #'lzdockel-dashboard--stop-auto-refresh nil t)
   (add-hook 'window-size-change-functions
             #'lzdockel-dashboard--on-window-resize nil t))
 
@@ -685,15 +704,30 @@ this section."
   "Return lzdockel title with theme-aware styling."
   (propertize "LZDockel" 'face 'lzdockel-dashboard-title))
 
+(defun lzdockel-dashboard--auto-refresh-indicator ()
+  "Return a status string indicating whether auto-refresh is active."
+  (if lzdockel-dashboard--auto-refresh-timer
+      (propertize (format "  [Auto-refresh: %ss]"
+                          lzdockel-dashboard-auto-refresh-interval)
+                  'face 'lzdockel-status-running)
+    (propertize "  [Auto-refresh: off]" 'face 'lzdockel-hint-label)))
+
 (defun lzdockel-dashboard-render (&optional width)
   "Render the full dashboard with all sections.
 Optional WIDTH overrides the display width in columns used to lay out
 section tables."
   (let* ((inhibit-read-only t)
-         (render-width (or width (lzdockel-dashboard--available-width))))
+         (render-width (or width (lzdockel-dashboard--available-width)))
+         (windows (get-buffer-window-list (current-buffer) nil t))
+         (orig-line (line-number-at-pos (point)))
+         (win-lines (mapcar (lambda (win)
+                              (cons win (line-number-at-pos (window-point win))))
+                            windows)))
     (setq lzdockel-dashboard--last-render-width render-width)
     (erase-buffer)
-    (insert (lzdockel-dashboard--ascii-art) "\n\n")
+    (insert (lzdockel-dashboard--ascii-art)
+            (lzdockel-dashboard--auto-refresh-indicator)
+            "\n\n")
     ;; (insert (make-string 50 ?═) "\n\n")
     (setq lzdockel-dashboard-section-bounds nil)
     (dotimes (i (length lzdockel-dashboard-sections))
@@ -705,7 +739,20 @@ section tables."
         (push (lzdockel-dashboard--render-section title i (or data '()) widths)
               lzdockel-dashboard-section-bounds)))
     (setq lzdockel-dashboard-section-bounds (nreverse lzdockel-dashboard-section-bounds))
-    (goto-char (point-min))))
+    (goto-char (point-min))
+    (when (> orig-line 1)
+      (forward-line (1- orig-line)))
+    (dolist (entry win-lines)
+      (let ((win (car entry))
+            (line (cdr entry)))
+        (when (window-live-p win)
+          (set-window-point
+           win
+           (save-excursion
+             (goto-char (point-min))
+             (when (> line 1)
+               (forward-line (1- line)))
+             (point))))))))
 
 (defun lzdockel-dashboard--on-window-resize (&optional window)
   "Re-render the dashboard when WINDOW display width changes."
@@ -814,11 +861,16 @@ section tables."
                        (when (buffer-live-p (get-buffer "*lzdockel-dashboard*"))
                          (with-current-buffer "*lzdockel-dashboard*"
                            (setq lzdockel-dashboard--error-state nil
-                                 lzdockel-dashboard-data (nreverse results))
+                                 lzdockel-dashboard-data (nreverse results)
+                                 lzdockel-dashboard--refresh-in-progress nil)
                            (lzdockel-dashboard-render)))))))))))
 
 (defun lzdockel-dashboard-fetch-all ()
   "Check Docker availability, then fetch data for all sections and render."
+  (let ((buf (get-buffer "*lzdockel-dashboard*")))
+    (when (buffer-live-p buf)
+      (with-current-buffer buf
+        (setq lzdockel-dashboard--refresh-in-progress t))))
   (lzdockel-core-check-docker
    (lambda (status detail)
      (when (buffer-live-p (get-buffer "*lzdockel-dashboard*"))
@@ -828,13 +880,57 @@ section tables."
                (setq lzdockel-dashboard--error-state nil)
                (lzdockel-dashboard--fetch-sections))
            (setq lzdockel-dashboard--error-state
-                 (list :reason status :detail detail))
+                 (list :reason status :detail detail)
+                 lzdockel-dashboard--refresh-in-progress nil)
            (lzdockel-dashboard-render-error status detail)))))))
 
 (defun lzdockel-dashboard-refresh ()
   "Refresh all dashboard data."
   (interactive)
   (lzdockel-dashboard-fetch-all))
+
+(defun lzdockel-dashboard--stop-auto-refresh ()
+  "Cancel the dashboard auto-refresh timer in the current buffer, if active."
+  (when (timerp lzdockel-dashboard--auto-refresh-timer)
+    (cancel-timer lzdockel-dashboard--auto-refresh-timer))
+  (setq lzdockel-dashboard--auto-refresh-timer nil))
+
+(defun lzdockel-dashboard--auto-refresh-tick (buffer)
+  "Timer callback to refresh dashboard BUFFER when live and idle."
+  (when (buffer-live-p buffer)
+    (with-current-buffer buffer
+      (when (and (derived-mode-p 'lzdockel-dashboard-mode)
+                 lzdockel-dashboard--auto-refresh-timer
+                 (not lzdockel-dashboard--refresh-in-progress))
+        (lzdockel-dashboard-refresh)))))
+
+(defun lzdockel-dashboard-toggle-auto-refresh ()
+  "Toggle automatic periodic refresh of the dashboard."
+  (interactive)
+  (unless (derived-mode-p 'lzdockel-dashboard-mode)
+    (user-error "Not in a lzdockel dashboard buffer"))
+  (if lzdockel-dashboard--auto-refresh-timer
+      (progn
+        (lzdockel-dashboard--stop-auto-refresh)
+        (when (and lzdockel-dashboard-data (not lzdockel-dashboard--error-state))
+          (lzdockel-dashboard-render lzdockel-dashboard--last-render-width))
+        (force-mode-line-update)
+        (message "Auto-refresh disabled"))
+    (unless (and (numberp lzdockel-dashboard-auto-refresh-interval)
+                 (> lzdockel-dashboard-auto-refresh-interval 0))
+      (user-error "Invalid `lzdockel-dashboard-auto-refresh-interval': %S"
+                  lzdockel-dashboard-auto-refresh-interval))
+    (lzdockel-dashboard--stop-auto-refresh)
+    (setq lzdockel-dashboard--auto-refresh-timer
+          (run-at-time lzdockel-dashboard-auto-refresh-interval
+                       lzdockel-dashboard-auto-refresh-interval
+                       #'lzdockel-dashboard--auto-refresh-tick
+                       (current-buffer)))
+    (when (and lzdockel-dashboard-data (not lzdockel-dashboard--error-state))
+      (lzdockel-dashboard-render lzdockel-dashboard--last-render-width))
+    (force-mode-line-update)
+    (message "Auto-refresh enabled (every %ss)"
+             lzdockel-dashboard-auto-refresh-interval)))
 
 (defun lzdockel-dashboard-pull-image ()
   "Prompt for a Docker image name and pull it asynchronously."

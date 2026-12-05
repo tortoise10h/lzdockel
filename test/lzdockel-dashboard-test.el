@@ -606,5 +606,101 @@ Returns a plist (:header HEADER-LINE :rows ROW-LINES)."
     (should (string-match-p "Copy an open host port of the container at point" help))
     (should-not (string-match-p "Dashboard action\\." help))))
 
+(ert-deftest lzdockel-dashboard-auto-refresh-disabled-by-default ()
+  (with-temp-buffer
+    (lzdockel-test--setup-full-dashboard)
+    (should-not lzdockel-dashboard--auto-refresh-timer)
+    (should-not lzdockel-dashboard--refresh-in-progress)
+    (goto-char (point-min))
+    (should (string-match-p "\\[Auto-refresh: off\\]"
+                            (buffer-substring (line-beginning-position)
+                                              (line-end-position))))))
+
+(ert-deftest lzdockel-dashboard-auto-refresh-toggle-and-keybinding ()
+  (should (eq (lookup-key lzdockel-dashboard-mode-map (kbd "G"))
+              #'lzdockel-dashboard-toggle-auto-refresh))
+  (let ((help (lzdockel-dashboard--help-content)))
+    (should (string-match-p "Toggle automatic periodic refresh of the dashboard" help)))
+  (with-temp-buffer
+    (lzdockel-test--setup-full-dashboard)
+    (let ((lzdockel-dashboard-auto-refresh-interval 7)
+          (timer nil))
+      (unwind-protect
+          (progn
+            (let ((msg (lzdockel-test--capture-message
+                        #'lzdockel-dashboard-toggle-auto-refresh)))
+              (setq timer lzdockel-dashboard--auto-refresh-timer)
+              (should (timerp timer))
+              (should (memq timer timer-list))
+              (should (string-match-p "enabled (every 7s)" msg))
+              (goto-char (point-min))
+              (should (string-match-p "\\[Auto-refresh: 7s\\]"
+                                      (buffer-substring (line-beginning-position)
+                                                        (line-end-position)))))
+            (let ((msg (lzdockel-test--capture-message
+                        #'lzdockel-dashboard-toggle-auto-refresh)))
+              (should-not lzdockel-dashboard--auto-refresh-timer)
+              (should-not (memq timer timer-list))
+              (should (string-match-p "disabled" msg))
+              (goto-char (point-min))
+              (should (string-match-p "\\[Auto-refresh: off\\]"
+                                      (buffer-substring (line-beginning-position)
+                                                        (line-end-position))))))
+        (when (timerp timer)
+          (cancel-timer timer))))))
+
+(ert-deftest lzdockel-dashboard-auto-refresh-canceled-on-kill-and-mode-reset ()
+  (let ((buf (generate-new-buffer " *lzdockel-test-auto-refresh*"))
+        (timer nil))
+    (unwind-protect
+        (progn
+          (with-current-buffer buf
+            (lzdockel-dashboard-mode)
+            (lzdockel-dashboard-toggle-auto-refresh)
+            (setq timer lzdockel-dashboard--auto-refresh-timer)
+            (should (timerp timer))
+            (should (memq timer timer-list))
+            ;; Re-entering the major mode should cancel the old timer and stay off.
+            (lzdockel-dashboard-mode)
+            (should-not lzdockel-dashboard--auto-refresh-timer)
+            (should-not (memq timer timer-list))
+            ;; Re-enable, then kill the buffer and confirm timer cleanup.
+            (lzdockel-dashboard-toggle-auto-refresh)
+            (setq timer lzdockel-dashboard--auto-refresh-timer)
+            (should (memq timer timer-list)))
+          (kill-buffer buf)
+          (should-not (memq timer timer-list)))
+      (when (timerp timer)
+        (cancel-timer timer))
+      (when (buffer-live-p buf)
+        (kill-buffer buf)))))
+
+(ert-deftest lzdockel-dashboard-auto-refresh-tick-behavior ()
+  (let ((buf (generate-new-buffer " *lzdockel-test-tick*"))
+        (timer nil)
+        (refresh-count 0))
+    (unwind-protect
+        (cl-letf (((symbol-function 'lzdockel-dashboard-refresh)
+                   (lambda () (setq refresh-count (1+ refresh-count)))))
+          (with-current-buffer buf
+            (lzdockel-dashboard-mode)
+            (lzdockel-dashboard-toggle-auto-refresh)
+            (setq timer lzdockel-dashboard--auto-refresh-timer)
+            ;; Live and idle: triggers refresh.
+            (lzdockel-dashboard--auto-refresh-tick buf)
+            (should (= refresh-count 1))
+            ;; Overlapping refresh in progress: skips tick.
+            (let ((lzdockel-dashboard--refresh-in-progress t))
+              (lzdockel-dashboard--auto-refresh-tick buf))
+            (should (= refresh-count 1)))
+          ;; Killed buffer: does not error or trigger refresh.
+          (kill-buffer buf)
+          (lzdockel-dashboard--auto-refresh-tick buf)
+          (should (= refresh-count 1)))
+      (when (timerp timer)
+        (cancel-timer timer))
+      (when (buffer-live-p buf)
+        (kill-buffer buf)))))
+
 (provide 'lzdockel-dashboard-test)
 ;;; lzdockel-dashboard-test.el ends here
